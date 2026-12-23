@@ -6,7 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.res.stringResource
@@ -288,9 +288,9 @@ private fun ThinkingSheetIconButton(onClick: () -> Unit) {
         modifier = Modifier.size(28.dp)
     ) {
         Icon(
-            imageVector = Icons.Default.Psychology,
+            imageVector = Icons.Outlined.Schedule,
             contentDescription = stringResource(R.string.thinking_process),
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(17.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -321,7 +321,7 @@ private fun ClaudeThinkingSummarySheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.Psychology,
+                    imageVector = Icons.Outlined.Schedule,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
