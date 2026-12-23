@@ -7,22 +7,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,7 +16,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,10 +35,58 @@ import com.ai.assistance.operit.util.stream.Stream
 class ThinkToolsXmlNodeGrouper(
     private val showThinkingProcess: Boolean,
     private val forceExpandGroups: Boolean = false,
-    private val toolCollapseMode: ToolCollapseMode = ToolCollapseMode.ALL
+    private val toolCollapseMode: ToolCollapseMode = ToolCollapseMode.ALL,
+    private val headerSheetMode: Boolean = false
 ) : MarkdownNodeGrouper {
 
+    private fun isHeaderSheetTag(tag: String?): Boolean {
+        return tag == "think" || tag == "thinking" || tag == "tool" || tag == "tool_result" || tag == "search"
+    }
+    private fun isHeaderSheetNode(node: MarkdownNodeStable): Boolean {
+        return node.type == MarkdownProcessorType.XML_BLOCK && isHeaderSheetTag(extractXmlTagName(node.content))
+    }
+    private fun groupForHeaderSheet(nodes: List<MarkdownNodeStable>): List<MarkdownGroupedItem> {
+        val out = ArrayList<MarkdownGroupedItem>(nodes.size)
+        var i = 0
+        while (i < nodes.size) {
+            if (!isHeaderSheetNode(nodes[i])) {
+                out.add(MarkdownGroupedItem.Single(i))
+                i++
+                continue
+            }
+            var j = i + 1
+            while (j < nodes.size) {
+                val next = nodes[j]
+                if (next.type == MarkdownProcessorType.PLAIN_TEXT && next.content.isBlank()) {
+                    j++
+                    continue
+                }
+                if (next.type != MarkdownProcessorType.XML_BLOCK) break
+                val nextTag = extractXmlTagName(next.content)
+                if (isIgnorableXmlTagForToolGrouping(nextTag)) {
+                    j++
+                    continue
+                }
+                if (!isHeaderSheetTag(nextTag)) break
+                j++
+            }
+            out.add(
+                MarkdownGroupedItem.Group(
+                    startIndex = i,
+                    endIndexInclusive = j - 1,
+                    stableKey = "header-sheet-$i"
+                )
+            )
+            i = j
+        }
+        return out
+    }
+
+
     override fun group(nodes: List<MarkdownNodeStable>, rendererId: String): List<MarkdownGroupedItem> {
+        if (headerSheetMode) {
+            return groupForHeaderSheet(nodes)
+        }
         val out = ArrayList<MarkdownGroupedItem>(nodes.size)
         var i = 0
         while (i < nodes.size) {
@@ -213,7 +246,6 @@ class ThinkToolsXmlNodeGrouper(
         return out
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun RenderGroup(
         group: MarkdownGroupedItem.Group,
@@ -229,6 +261,9 @@ class ThinkToolsXmlNodeGrouper(
         fillMaxWidth: Boolean,
         fontSize: TextUnit
     ) {
+        if (group.stableKey.startsWith("header-sheet-")) {
+            return
+        }
         val alpha = if (forceExpandGroups) {
             1f
         } else {
@@ -309,8 +344,6 @@ class ThinkToolsXmlNodeGrouper(
         var expanded by remember(rendererId, group.stableKey, forceExpandGroups) {
             mutableStateOf(forceExpandGroups || shouldAutoExpand)
         }
-        var sheetOpen by remember(rendererId, group.stableKey) { mutableStateOf(false) }
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
         var userOverride by remember(rendererId, group.stableKey, forceExpandGroups) {
             mutableStateOf<Boolean?>(null)
         }
@@ -340,72 +373,21 @@ class ThinkToolsXmlNodeGrouper(
                 ).value
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = Color.Transparent,
-                shape = RoundedCornerShape(14.dp),
+            CanvasExpandableHeaderRow(
+                title = titleText,
+                semanticDescription = if (expanded) "Collapse" else "Expand",
+                expanded = expanded,
+                titleColor = textColor.copy(alpha = 0.7f),
+                rotationDegrees = rotation,
                 onClick = {
-                    if (forceExpandGroups) {
-                        val newExpanded = !expanded
-                        expanded = newExpanded
-                        userOverride = newExpanded
-                    } else {
-                        sheetOpen = true
-                    }
-                }
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ExpandMore,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.graphicsLayer { rotationZ = if (expanded) 180f else 0f }
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = titleText,
-                        color = textColor.copy(alpha = 0.72f),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-
-            if (sheetOpen && !forceExpandGroups) {
-                ModalBottomSheet(
-                    onDismissRequest = { sheetOpen = false },
-                    sheetState = sheetState,
-                    dragHandle = { BottomSheetDefaults.DragHandle() },
-                    containerColor = MaterialTheme.colorScheme.surface
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(titleText, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                        slice.forEachIndexed { idx, node ->
-                            val absoluteIndex = group.startIndex + idx
-                            val innerKey = "think-tools-sheet-$rendererId-${group.stableKey}-$absoluteIndex"
-                            androidx.compose.runtime.key(innerKey) {
-                                if (node.type == MarkdownProcessorType.XML_BLOCK) {
-                                    xmlRenderer.RenderXmlContent(
-                                        xmlContent = node.content,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textColor = textColor,
-                                        xmlStream = xmlStreamResolver(absoluteIndex),
-                                        renderInstanceKey = innerKey
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                    val newExpanded = !expanded
+                    expanded = newExpanded
+                    userOverride = newExpanded
+                },
+            )
 
             AnimatedVisibility(
-                visible = expanded && forceExpandGroups,
+                visible = expanded,
                 enter = if (forceExpandGroups) fadeIn(animationSpec = tween(0)) else fadeIn(animationSpec = tween(200)),
                 exit = if (forceExpandGroups) fadeOut(animationSpec = tween(0)) else fadeOut(animationSpec = tween(200))
             ) {
