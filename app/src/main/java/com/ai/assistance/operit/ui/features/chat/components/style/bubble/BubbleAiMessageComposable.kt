@@ -9,10 +9,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assistant
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +39,10 @@ import com.ai.assistance.operit.ui.features.chat.components.ChatMessageHeightMem
 import com.ai.assistance.operit.ui.features.chat.components.rememberRevisableTextStream
 import com.ai.assistance.operit.ui.features.chat.components.part.CustomXmlRenderer
 import com.ai.assistance.operit.ui.features.chat.components.part.ThinkToolsXmlNodeGrouper
+import com.ai.assistance.operit.ui.common.markdown.XmlContentRenderer
+import com.ai.assistance.operit.R
+import com.ai.assistance.operit.util.ChatMarkupRegex
+import androidx.compose.ui.res.stringResource
 import com.ai.assistance.operit.ui.features.chat.components.LinkPreviewDialog
 import com.ai.assistance.operit.util.markdown.toCharStream
 import com.ai.assistance.operit.data.preferences.UserPreferencesManager
@@ -51,6 +58,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import com.ai.assistance.operit.util.markdown.MarkdownNodeStable
 import com.ai.assistance.operit.util.markdown.MarkdownProcessorType
 import com.ai.assistance.operit.ui.theme.ProvideAiMarkdownTextLayoutSettings
 import com.ai.assistance.operit.ui.theme.applyFontFamilyToTypography
@@ -73,7 +81,7 @@ private val ExpandedBubbleLayoutNodeTypes =
     )
 
 @SuppressLint("UnusedBoxWithConstraintsScope")
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun BubbleAiMessageComposable(
     message: ChatMessage,
@@ -183,13 +191,23 @@ fun BubbleAiMessageComposable(
         )
     }
 
-    val nodeGrouper = remember(effectiveShowThinkingProcess, toolCollapseMode, expandThinkToolsGroups) {
+    val useHeaderThinkingSheet =
+        effectiveShowThinkingProcess && !expandThinkToolsGroups && !forceShowThinkingProcess
+    val nodeGrouper = remember(effectiveShowThinkingProcess, toolCollapseMode, expandThinkToolsGroups, useHeaderThinkingSheet) {
         ThinkToolsXmlNodeGrouper(
             showThinkingProcess = effectiveShowThinkingProcess,
             forceExpandGroups = expandThinkToolsGroups,
-            toolCollapseMode = toolCollapseMode
+            toolCollapseMode = toolCollapseMode,
+            headerSheetMode = useHeaderThinkingSheet
         )
     }
+    val headerSheetBlocks = if (useHeaderThinkingSheet) {
+        rendererState.renderNodes.filter { it.isClaudeHeaderSheetBlock() }
+    } else {
+        emptyList()
+    }
+    val hasHeaderSheetBlocks = headerSheetBlocks.isNotEmpty()
+    var showThinkingSheet by remember(message.timestamp) { mutableStateOf(false) }
     val rememberedOnLinkClick = remember(context, onLinkClick, enableDialogs) {
         if (!enableDialogs) {
             { _: String -> }
@@ -266,7 +284,7 @@ fun BubbleAiMessageComposable(
     MaterialTheme(typography = bubbleTypography) {
         ProvideAiMarkdownTextLayoutSettings {
         if (bubbleWideLayoutEnabled) {
-        val headerVisible = bubbleShowAvatar || roleNameText.isNotEmpty() || metadataText.isNotEmpty()
+        val headerVisible = bubbleShowAvatar || roleNameText.isNotEmpty() || metadataText.isNotEmpty() || hasHeaderSheetBlocks
         val avatarModifier = Modifier
             .size(32.dp)
             .clip(avatarShape)
@@ -339,6 +357,9 @@ fun BubbleAiMessageComposable(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    if (hasHeaderSheetBlocks) {
+                        ThinkingSheetIconButton(onClick = { showThinkingSheet = true })
                     }
                 }
 
@@ -540,13 +561,20 @@ fun BubbleAiMessageComposable(
                 }
             }
             
-            if (displayText.isNotEmpty()) {
-                Text(
-                    text = displayText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp, start = 4.dp)
-                )
+            if (displayText.isNotEmpty() || hasHeaderSheetBlocks) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (displayText.isNotEmpty()) {
+                        Text(
+                            text = displayText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp, start = 4.dp)
+                        )
+                    }
+                    if (hasHeaderSheetBlocks) {
+                        ThinkingSheetIconButton(onClick = { showThinkingSheet = true })
+                    }
+                }
             }
             
             BoxWithConstraints {
@@ -679,6 +707,17 @@ fun BubbleAiMessageComposable(
     }
     }
 
+    if (showThinkingSheet && hasHeaderSheetBlocks) {
+        ClaudeThinkingSummarySheet(
+            blocks = headerSheetBlocks,
+            showThinkingText = effectiveShowThinkingProcess,
+            xmlRenderer = xmlRenderer,
+            textColor = MaterialTheme.colorScheme.onSurface,
+            timestamp = message.timestamp,
+            onDismiss = { showThinkingSheet = false },
+        )
+    }
+
     // 链接预览弹窗
     if (showLinkDialog && linkToPreview.isNotEmpty() && enableDialogs) {
         LinkPreviewDialog(
@@ -688,5 +727,107 @@ fun BubbleAiMessageComposable(
                 linkToPreview = ""
             }
         )
+    }
+}
+
+
+private fun extractClaudeHeaderTag(xml: String): String? =
+    ChatMarkupRegex.normalizeToolLikeTagName(ChatMarkupRegex.extractOpeningTagName(xml.trim()))
+
+private fun MarkdownNodeStable.isClaudeHeaderSheetBlock(): Boolean {
+    if (type != MarkdownProcessorType.XML_BLOCK) return false
+    val tag = extractClaudeHeaderTag(content) ?: return false
+    return tag == "think" || tag == "thinking" || tag == "tool" || tag == "tool_result" || tag == "search"
+}
+
+private fun extractClaudeTagBody(xml: String, tag: String): String {
+    val trimmed = xml.trim()
+    val openEnd = trimmed.indexOf('>')
+    var body = if (trimmed.startsWith("<") && openEnd >= 0) trimmed.substring(openEnd + 1) else trimmed
+    val closeIdx = body.lastIndexOf("</" + tag + ">", ignoreCase = true)
+    if (closeIdx >= 0) body = body.substring(0, closeIdx)
+    return body.trim()
+}
+
+@Composable
+private fun ThinkingSheetIconButton(onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(28.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Psychology,
+            contentDescription = stringResource(R.string.thinking_process),
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClaudeThinkingSummarySheet(
+    blocks: List<MarkdownNodeStable>,
+    showThinkingText: Boolean,
+    xmlRenderer: XmlContentRenderer,
+    textColor: Color,
+    timestamp: Long,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Psychology,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.thinking_process),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            blocks.forEachIndexed { index, node ->
+                val tag = extractClaudeHeaderTag(node.content)
+                if (tag == "think" || tag == "thinking") {
+                    if (showThinkingText) {
+                        val body = extractClaudeTagBody(node.content, tag)
+                        if (body.isNotEmpty()) {
+                            Text(
+                                text = body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                            )
+                        }
+                    }
+                } else {
+                    key("claude-sheet-" + timestamp + "-" + index) {
+                        xmlRenderer.RenderXmlContent(
+                            xmlContent = node.content,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            textColor = textColor,
+                            xmlStream = null,
+                            renderInstanceKey = "claude-sheet-" + timestamp + "-" + index
+                        )
+                    }
+                }
+            }
+        }
     }
 }
