@@ -15,7 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assistant
-import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -756,9 +756,9 @@ private fun ThinkingSheetIconButton(onClick: () -> Unit) {
         modifier = Modifier.size(28.dp)
     ) {
         Icon(
-            imageVector = Icons.Default.Psychology,
+            imageVector = Icons.Outlined.Schedule,
             contentDescription = stringResource(R.string.thinking_process),
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(17.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -789,7 +789,7 @@ private fun ClaudeThinkingSummarySheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.Psychology,
+                    imageVector = Icons.Outlined.Schedule,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
